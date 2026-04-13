@@ -1,20 +1,25 @@
-# import matplotlib.pyplot as plt
 import torch
-from PhysNetModel import PhysNet
-# from loss import ContrastLoss
-from myloss import ContrastLoss
-from IrrelevantPowerRatio import IrrelevantPowerRatio
-
 from torch import optim
 from torch.utils.data import DataLoader
+
+from Model.PhysNetModel import PhysNet
+from Model.IrrelevantPowerRatio import IrrelevantPowerRatio
+from utils.utils_cohface_npz import *
+from utils.utils_pure_npz import *
+from utils.utils_ubfc_npz import *
+
+# from loss.contrastphys import ContrastLoss_InfoNCE_GL
+from loss.InfoNCE_GL import ContrastLoss_InfoNCE_GL
+
+from utils.utils_sig import *
+# import matplotlib.pyplot as plt
 from sacred import Experiment
 from sacred.observers import FileStorageObserver
-from utils_cohface_npz import *
 
 ex = Experiment('model_train', save_git_info=False)
 
 if torch.cuda.is_available():
-    device = torch.device('cuda:1')
+    device = torch.device('cuda:0')
     torch.backends.cudnn.enabled = True
     torch.backends.cudnn.benchmark = True
 else:
@@ -26,7 +31,7 @@ def my_config():
     # here are some hyperparameters in our method
     _run = 1
     # hyperparams for model training
-    total_epoch = 15  # total number of epochs for training the model
+    total_epoch = 30  # total number of epochs for training the model
     lr = 1e-5  # learning rate
     in_ch = 3  # TODO: number of input video channels, in_ch=3 for RGB videos, in_ch=1 for NIR videos.
 
@@ -37,25 +42,15 @@ def my_config():
 
     # hyperparams for rPPG spatiotemporal sampling
     delta_t = int(T /2)  # time length of each rPPG sample
-    K = 4  # the number of rPPG samples at each spatial position
+    K = 8  # the number of rPPG samples at each spatial position
 
-    result_dir = '/data/xieyiping/projectone/Physnet/Contrast-phys/result_COHFACE'  # TODO:store checkpoints and training recording
+    result_dir = '/home/neuroai/Projects/GLCL/results_k/result_COHFACE'  # TODO:store checkpoints and training recording
     ex.observers.append(FileStorageObserver(result_dir))
     # my_main()
 
 
 @ex.automain
 def my_main(_run, total_epoch, fs, T, S, lr, in_ch, result_dir, delta_t, K):
-    # total_epoch = 30   # train epoch
-    # fs = 30   # video frame rate
-    # T = fs*10   # temporal dimension of ST-rPPG block
-    # S = 2   # spatial dimenion of ST-rPPG block
-    # lr = 1e-5   # learning rate
-    # in_ch = 3  # the channel
-    # result_dir = '/data/xieyiping/projectone/Physnet/Contrast-phys/result'
-    #
-    # delta_t = int(T/2)  # time length of each rPPG sample
-    # K = 4  # the number of rPPG samples at each spatial position
 
     exp_dir = result_dir + '/%d' % (int(_run._id))  # store experiment recording to the path
 
@@ -65,14 +60,13 @@ def my_main(_run, total_epoch, fs, T, S, lr, in_ch, result_dir, delta_t, K):
     np.save(exp_dir + '/test_list.npy', test_list)
 
     # define the dataloader
-    # 训练数据中没有标签
     dataset = COHFACEdataset(train_list, T)  # please read the code about H5Dataset when preparing your dataset
     dataloader = DataLoader(dataset, batch_size=2,  # two videos for contrastive learning
                             shuffle=True, num_workers=4, pin_memory=True, drop_last=True)
 
     # define the model and loss
     model = PhysNet(S, in_ch=in_ch).to(device).train()
-    loss_func = ContrastLoss(delta_t, K, fs, high_pass=40, low_pass=250)
+    loss_func = ContrastLoss_InfoNCE_GL(delta_t, K, fs, high_pass=40, low_pass=250, temperature=1.5)
 
     # define irrelevant power ratio
     IPR = IrrelevantPowerRatio(Fs=fs, high_pass=40, low_pass=250)
@@ -80,14 +74,12 @@ def my_main(_run, total_epoch, fs, T, S, lr, in_ch, result_dir, delta_t, K):
     # define the optimizer
     opt = optim.AdamW(model.parameters(), lr=lr)
 
-    loss_now = 100
-    loss = 100
     for e in range(total_epoch):
-        print('epoch%d start' % e)
-        for it in range(np.round(40 / (T / fs)).astype('int')):
-            # TODO: 60 means the video length of each video is 60s. If each video's length in your dataset is other value (e.g, 30s), you should use that value.
+        print(f'epoch {e} start')
+        for it in range(np.round(60 / (T / fs)).astype('int')):
+
             print('epoch{} it{} start:'.format(e, it))
-            for imgs in dataloader:  # dataloader randomly samples a video clip with length T
+            for i, (imgs, bvp) in enumerate(dataloader):  # dataloader randomly samples a video clip with length T
                 imgs = imgs.to(device)
 
                 # model forward propagation
@@ -111,11 +103,5 @@ def my_main(_run, total_epoch, fs, T, S, lr, in_ch, result_dir, delta_t, K):
                 ex.log_scalar("n_loss", n_loss.item())
                 ex.log_scalar("ipr", ipr.item())
         print('epoch%d loss:', loss.item())
-        # save model checkpoints
-        # if loss < loss_now:
-        #     loss_now = loss
-        #     print('save epoch%d model' % e)
         torch.save(model.state_dict(), exp_dir + '/epoch%d.pt' % e)
 
-# if __name__ == '__main__':
-#     my_main()

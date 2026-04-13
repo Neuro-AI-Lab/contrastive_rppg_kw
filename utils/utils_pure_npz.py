@@ -11,7 +11,7 @@ def PURE_LU_split():
     # the function returns the file paths for the training set and test set.
     # TODO: if you want to train on another dataset, you should define new train-test split function.
 
-    h5_dir = '/data/xieyiping/dataset/PURE_numpy/PURE_filter_crop_numpy_box'
+    h5_dir = '/home/neuroai/Projects/GLCL/dataset/PURE'
     train_list = []
     val_list = []
 
@@ -55,15 +55,18 @@ class PUREdataset(Dataset):
         # get data from npz files, train data do not need label
         imgs = np.load(self.train_list[idx])
 
-        img_length = imgs['frame'].shape[0]
+        img_length = imgs['video'].shape[0]
 
         idx_start = np.random.choice(img_length - self.T)
         idx_end = idx_start + self.T
 
-        img_seq = imgs['frame'][idx_start:idx_end]
-        img_seq = np.transpose(img_seq, (3, 0, 1, 2)).astype(('float32'))
+        img_seq = imgs['video'][idx_start:idx_end]
+        bvp_seq = imgs['wave'][idx_start:idx_end]
 
-        return img_seq
+        img_seq = np.transpose(img_seq, (3, 0, 1, 2)).astype(('float32'))
+        bvp_seq = bvp_seq.astype('float32')
+
+        return img_seq, bvp_seq
 
         # get data from h5 files
         # with h5py.File(self.train_list[idx], 'r') as f:

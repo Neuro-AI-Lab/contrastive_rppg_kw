@@ -1,0 +1,8 @@
+dataset/
+result*/
+__pycache__/
+*/__pycache__/
+.idea/
+*.pyc
+.DS_Store
+*UBFC_filter_crop_numpy_box*
