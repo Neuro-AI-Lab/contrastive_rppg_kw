@@ -2,10 +2,12 @@ import os
 import time
 import h5py
 import cv2
+import torch
 import numpy as np
 import pandas as pd
 from tqdm import tqdm
 from facenet_pytorch import MTCNN
+from resample import resample_frames
 
 
 # ==========================================
@@ -20,7 +22,7 @@ class Config:
         self.TARGET_FPS = 30.0  # COHFACE 원본은 20fps이므로 30fps로 업샘플링 권장
         self.IMG_SIZE = (128, 128)
         self.CROP_SCALE = 1.2  # 얼굴 영역 확장 비율
-        self.DEVICE = 'cuda:0' if cv2.cuda.getCudaEnabledDeviceCount() > 0 else 'cpu'
+        self.DEVICE = 'cuda:0' if torch.cuda.is_available() else 'cpu'
 
 
 def ensure_dir(path):
@@ -192,23 +194,14 @@ class COHFACEPipeline:
                 while True:
                     ret, frame = cap.read()
                     if not ret or frame is None: break
-                    org_frames.append(frame)
+                    processed = self.face_handler.crop_and_resize(frame, bbox)
+                    org_frames.append(cv2.cvtColor(processed, cv2.COLOR_BGR2RGB))
                 cap.release()
 
                 # --- [Step 2] Frame Rate Conversion (20fps -> 30fps) ---
-                # 단순히 OpenCV로 읽는 것보다, 인덱스를 계산하여 프레임을 선택/복제하는 것이 학습 데이터셋엔 유리함
-                # 혹은 위에서 처리된 org_frames 리스트를 np.linspace를 통해 리샘플링
-
                 target_frame_count = int(duration_sec * self.config.TARGET_FPS)
-                indices = np.linspace(0, len(org_frames) - 1, target_frame_count).astype(int)
-
-                final_frames = []
-                for idx in indices:
-                    frame = org_frames[idx]
-                    processed = self.face_handler.crop_and_resize(frame, bbox)
-                    final_frames.append(cv2.cvtColor(processed, cv2.COLOR_BGR2RGB))
-
-                np_frames = np.array(final_frames)
+                np_frames = resample_frames(np.array(org_frames), np.arange(len(org_frames)),
+                                            np.linspace(0, len(org_frames) - 1, target_frame_count))
 
                 # --- [Step 3] Signal Processing ---
                 ppg, resp, timestamps = self.signal_handler.process_cohface_hdf5(h5_path, duration_sec)

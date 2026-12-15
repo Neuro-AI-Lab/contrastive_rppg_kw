@@ -73,7 +73,7 @@ def my_config():
     device = 'cuda:0' if torch.cuda.is_available() else 'cpu'
     if device != 'cpu':
         torch.backends.cudnn.enabled = True
-        torch.backends.cudnn.benchmark = True
+        torch.backends.cudnn.benchmark = False
 
 
 # =============================================================================
@@ -328,7 +328,7 @@ def plot_combined_spider_tsne(all_global_feats, all_local_feats, all_gt_hr, save
 
     sm = plt.cm.ScalarMappable(cmap='turbo', norm=norm)
     sm.set_array([])
-    cbar = plt.colorbar(sm)
+    cbar = plt.colorbar(sm, ax=plt.gca())
     cbar.set_label('GT HR (bpm)', rotation=270, labelpad=30, fontsize=24)
     cbar.ax.tick_params(labelsize=20)
 

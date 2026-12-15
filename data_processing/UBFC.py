@@ -1,10 +1,12 @@
 import os
 import time
 import cv2
+import torch
 import numpy as np
 import pandas as pd
 from tqdm import tqdm
 from facenet_pytorch import MTCNN
+from resample import resample_frames
 
 
 # ==========================================
@@ -19,7 +21,7 @@ class Config:
         self.TARGET_FPS = 30.0
         self.IMG_SIZE = (128, 128)
         self.CROP_SCALE = 1.2  # 얼굴 영역 확장 비율
-        self.DEVICE = 'cuda:0' if cv2.cuda.getCudaEnabledDeviceCount() > 0 else 'cpu'
+        self.DEVICE = 'cuda:0' if torch.cuda.is_available() else 'cpu'
 
 
 def ensure_dir(path):
@@ -90,7 +92,7 @@ class SignalHandler:
     def __init__(self, target_fps=30.0):
         self.target_fps = target_fps
 
-    def process_ubfc_gt(self, txt_path):
+    def process_ubfc_gt(self, txt_path, n_frames):
         """
         UBFC의 ground_truth.txt 파일을 읽어 리샘플링합니다.
         Format: 1st row=PPG(BVP), 2nd=HR, 3rd=Timestamp
@@ -112,6 +114,10 @@ class SignalHandler:
             if len(timestamps) > 0:
                 timestamps = timestamps - timestamps[0]
 
+            bvp_raw = bvp_raw[:n_frames]
+            hr_raw = hr_raw[:n_frames]
+            timestamps = timestamps[:n_frames]
+
             # 보간 (Interpolation) [Image of signal resampling]
             # 비디오 FPS에 맞춰 신호를 재샘플링
             duration = timestamps[-1]
@@ -121,11 +127,11 @@ class SignalHandler:
             bvp_interp = np.interp(new_time_axis, timestamps, bvp_raw)
             hr_interp = np.interp(new_time_axis, timestamps, hr_raw)
 
-            return bvp_interp, hr_interp, new_time_axis
+            return bvp_interp, hr_interp, new_time_axis, timestamps
 
         except Exception as e:
             print(f"Error processing GT {txt_path}: {e}")
-            return None, None, None
+            return None, None, None, None
 
 
 # ==========================================
@@ -193,10 +199,14 @@ class UBFCPipeline:
             np_frames = np.array(frames_list)
 
             # --- [Step 2] Signal Processing ---
-            bvp, hr, timestamps = self.signal_handler.process_ubfc_gt(gt_file)
+            bvp, hr, timestamps, t_src = self.signal_handler.process_ubfc_gt(gt_file, len(np_frames))
 
             # --- [Step 3] Data Saving ---
             if bvp is not None and len(np_frames) > 0:
+                n_src = min(len(np_frames), len(t_src))
+                np_frames = resample_frames(np_frames[:n_src], t_src[:n_src],
+                                            np.clip(timestamps, t_src[0], t_src[n_src - 1]))
+
                 # 비디오 프레임 수와 신호 데이터 길이 맞추기 (짧은 쪽 기준)
                 min_len = min(len(np_frames), len(bvp))
 

@@ -66,13 +66,14 @@ def my_config():
 
     time_interval = 10  # seconds per clip
     fs = 30
+    cross_dataset = False
 
     ex.observers.append(FileStorageObserver(train_exp_dir))
 
     device = 'cuda:0' if torch.cuda.is_available() else 'cpu'
     if device != 'cpu':
         torch.backends.cudnn.enabled = True
-        torch.backends.cudnn.benchmark = True
+        torch.backends.cudnn.benchmark = False
 
 
 # =============================================================================
@@ -327,7 +328,7 @@ def plot_combined_spider_tsne(all_global_feats, all_local_feats, all_gt_hr, save
 
     sm = plt.cm.ScalarMappable(cmap='turbo', norm=norm)
     sm.set_array([])
-    cbar = plt.colorbar(sm)
+    cbar = plt.colorbar(sm, ax=plt.gca())
     cbar.set_label('GT HR (bpm)', rotation=270, labelpad=30, fontsize=24)
     cbar.ax.tick_params(labelsize=20)
 
@@ -376,7 +377,7 @@ def inference_on_video(model, imgs, time_interval, fs, device):
 #                               Main Loop
 # =============================================================================
 @ex.automain
-def my_main(_run, train_exp_dir, device, time_interval, epoch_start, epoch_end):
+def my_main(_run, train_exp_dir, device, time_interval, epoch_start, epoch_end, cross_dataset):
     exp_path = Path(train_exp_dir)
     test_list_path = exp_path / 'test_list.npy'
     config_path = exp_path / 'config.json'
@@ -386,6 +387,9 @@ def my_main(_run, train_exp_dir, device, time_interval, epoch_start, epoch_end):
         return
 
     test_list = np.load(test_list_path, allow_pickle=True)
+    if cross_dataset:
+        from utils.utils_ubfc_npz import UBFC_LU_split
+        test_list = UBFC_LU_split()[1]
     with open(config_path) as f:
         config_train = json.load(f)
 

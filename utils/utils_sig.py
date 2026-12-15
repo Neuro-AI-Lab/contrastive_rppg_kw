@@ -225,7 +225,7 @@ def normalize(x):
 
 def sig_out_hr_batch(sig_list, lowcut, highcut, fs, order=2):
     bvp_filter = butter_bandpass_batch(sig_list, lowcut, highcut, fs, order)
-    hr = hr_fft_batch(bvp_filter, fs)
+    hr = hr_fft_batch(bvp_filter, fs, harmonics_removal=False)
     return hr
 
 

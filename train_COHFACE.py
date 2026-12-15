@@ -16,6 +16,29 @@ from utils.utils_sig import *
 from sacred import Experiment
 from sacred.observers import FileStorageObserver
 
+from loss.InfoNCE_GG import ContrastLoss_InfoNCE_GG
+from loss.InfoNCE_LL import ContrastLoss_InfoNCE_LL
+import os
+import random
+import numpy as np
+
+
+def seed_everything(seed):
+    random.seed(seed)
+    np.random.seed(seed)
+    torch.manual_seed(seed)
+    torch.cuda.manual_seed_all(seed)
+    os.environ['PYTHONHASHSEED'] = str(seed)
+    torch.backends.cudnn.benchmark = False
+    torch.backends.cudnn.deterministic = True
+
+
+def worker_init(worker_id):
+    s = torch.initial_seed() % 2 ** 32
+    np.random.seed(s)
+    random.seed(s)
+
+
 ex = Experiment('model_train', save_git_info=False)
 
 if torch.cuda.is_available():
@@ -38,11 +61,15 @@ def my_config():
     # hyperparams for ST-rPPG block
     fs = 30  # video frame rate, TODO: modify it if your video frame rate is not 30 fps.
     T = fs * 10  # temporal dimension of ST-rPPG block, default is 10 seconds.
-    S = 2  # spatial dimenion of ST-rPPG block, default is 2x2.
+    S = 2  # spatial dimenion of ST-rPPG block, default is 2x2. Paper: S=2 (COHFACE is evaluated intra-dataset only).
 
     # hyperparams for rPPG spatiotemporal sampling
     delta_t = int(T /2)  # time length of each rPPG sample
     K = 8  # the number of rPPG samples at each spatial position
+    seed = 68
+    batch_size = 2
+    amp = 'fp16'
+    loss_variant = 'gl'
 
     result_dir = '/home/neuroai/Projects/GLCL/results_k/result_COHFACE'  # TODO:store checkpoints and training recording
     ex.observers.append(FileStorageObserver(result_dir))
@@ -50,7 +77,9 @@ def my_config():
 
 
 @ex.automain
-def my_main(_run, total_epoch, fs, T, S, lr, in_ch, result_dir, delta_t, K):
+def my_main(_run, total_epoch, fs, T, S, lr, in_ch, result_dir, delta_t, K, seed, batch_size, amp, loss_variant):
+
+    seed_everything(seed)
 
     exp_dir = result_dir + '/%d' % (int(_run._id))  # store experiment recording to the path
 
@@ -61,18 +90,21 @@ def my_main(_run, total_epoch, fs, T, S, lr, in_ch, result_dir, delta_t, K):
 
     # define the dataloader
     dataset = COHFACEdataset(train_list, T)  # please read the code about H5Dataset when preparing your dataset
-    dataloader = DataLoader(dataset, batch_size=2,  # two videos for contrastive learning
-                            shuffle=True, num_workers=4, pin_memory=True, drop_last=True)
+    dataloader = DataLoader(dataset, batch_size=batch_size,  # two videos for contrastive learning
+                            shuffle=True, num_workers=4, pin_memory=True, drop_last=True,
+                            worker_init_fn=worker_init, generator=torch.Generator().manual_seed(seed))
 
     # define the model and loss
     model = PhysNet(S, in_ch=in_ch).to(device).train()
-    loss_func = ContrastLoss_InfoNCE_GL(delta_t, K, fs, high_pass=40, low_pass=250, temperature=1.5)
+    loss_cls = {'gl': ContrastLoss_InfoNCE_GL, 'gg': ContrastLoss_InfoNCE_GG, 'll': ContrastLoss_InfoNCE_LL}[loss_variant]
+    loss_func = loss_cls(delta_t, K, fs, high_pass=40, low_pass=250, temperature=1.5)
 
     # define irrelevant power ratio
     IPR = IrrelevantPowerRatio(Fs=fs, high_pass=40, low_pass=250)
 
     # define the optimizer
     opt = optim.AdamW(model.parameters(), lr=lr)
+    scaler = torch.amp.GradScaler('cuda', enabled=(amp == 'fp16'))
 
     for e in range(total_epoch):
         print(f'epoch {e} start')
@@ -83,7 +115,9 @@ def my_main(_run, total_epoch, fs, T, S, lr, in_ch, result_dir, delta_t, K):
                 imgs = imgs.to(device)
 
                 # model forward propagation
-                model_output = model(imgs)
+                with torch.autocast('cuda', dtype=torch.float16, enabled=(amp == 'fp16')):
+                    model_output = model(imgs)
+                model_output = model_output.float()
                 rppg = model_output[:, -1]  # get rppg
 
                 # define the loss functions
@@ -91,8 +125,9 @@ def my_main(_run, total_epoch, fs, T, S, lr, in_ch, result_dir, delta_t, K):
 
                 # optimize
                 opt.zero_grad()
-                loss.backward()
-                opt.step()
+                scaler.scale(loss).backward()
+                scaler.step(opt)
+                scaler.update()
 
                 # evaluate irrelevant power ratio during training
                 ipr = torch.mean(IPR(rppg.clone().detach()))

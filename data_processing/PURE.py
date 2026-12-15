@@ -2,6 +2,7 @@ import os
 import time
 import json
 import cv2
+import torch
 import numpy as np
 import pandas as pd
 from tqdm import tqdm
@@ -19,7 +20,7 @@ class Config:
 
         self.IMG_SIZE = (128, 128)
         self.CROP_SCALE = 1.2  # 얼굴 영역 확장 비율
-        self.DEVICE = 'cuda:0' if cv2.cuda.getCudaEnabledDeviceCount() > 0 else 'cpu'
+        self.DEVICE = 'cuda:0' if torch.cuda.is_available() else 'cpu'
 
 
 def ensure_dir(path):
